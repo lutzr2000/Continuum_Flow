@@ -1,4 +1,5 @@
 import os
+import sys
 import warnings
 import numpy as np
 import pyopencl as cl
@@ -50,6 +51,13 @@ def load_program(
 
     OPENCL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
+    include_path = str(path.parent)
+    if sys.platform == "darwin":
+        # Apple's OpenCL compiler does not reliably accept quoted paths.
+        include_option = "-I" + include_path.replace(" ", "\\ ")
+    else:
+        include_option = f'-I"{include_path}"'
+
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", cl.CompilerWarning)
         program = cl.Program(
@@ -59,7 +67,7 @@ def load_program(
             options=[
                 f"-DTILE_SIZE={kernel_config.TILE_SIZE}",
                 f"-DREDUCTION_THREADS_PER_BLOCK={kernel_config.REDUCTION_THREADS_PER_BLOCK}",
-                f'-I "{path.parent}"',
+                include_option,
             ],
             cache_dir=str(OPENCL_CACHE_DIR),
         )
