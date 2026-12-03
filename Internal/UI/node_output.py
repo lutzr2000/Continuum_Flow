@@ -134,6 +134,7 @@ class ContinuumFlowOutputNode(node_base.ContinuumFlowBaseNode):
     flame_field_name: StringProperty(name="Field Name", default="flame", options=set())  # type: ignore
     output_path: StringProperty(name="Path", default="", subtype="DIR_PATH", options=set())  # type: ignore
     last_bake_directory: StringProperty(default="", options={"HIDDEN"})  # type: ignore
+    last_material_name: StringProperty(default="", options={"HIDDEN"})  # type: ignore
 
     def _ensure_input_socket(self):
         socket = self.inputs.get("Result")

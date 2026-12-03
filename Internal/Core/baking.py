@@ -242,6 +242,7 @@ class CONTINUUM_FLOW_OT_bake(bpy.types.Operator):
                     self.output_directory,
                     start_frame_index=self.output_start_frame,
                     simulation_node=self.simulation_node,
+                    material_name=getattr(self.output_node, "last_material_name", ""),
                 )
 
             if self.bake_directory is not None:
@@ -394,7 +395,8 @@ def clear_bake_directory(output_directory):
 
 def free_bake_output(output_node):
     output_directory = get_bake_directory(output_node, persist=False)
-    VDBResults.clear_vdb_data(output_directory)
+    material = VDBResults.clear_vdb_data(output_directory)
+    output_node.last_material_name = material.name if material is not None else ""
     deleted_count = clear_bake_directory(output_directory)
     output_node.last_bake_directory = str(output_directory)
     return deleted_count

@@ -22,13 +22,21 @@ class VDBResultManager:
         self.volume_object = None
         self.loaded_output_directory = None
         self.start_frame_index = 1
+        self.material_name = ""
 
-    def load_bake(self, watch_dir, start_frame_index=1, simulation_node=None):
+    def load_bake(
+        self,
+        watch_dir,
+        start_frame_index=1,
+        simulation_node=None,
+        material_name="",
+    ):
         self.watch_dir = Path(watch_dir).resolve()
         self.volume_object = None
         self.loaded_output_directory = None
         self.start_frame_index = int(start_frame_index)
         self.reference_object = reference_frame.linked_reference_object(simulation_node)
+        self.material_name = str(material_name or "")
         ordered_vdbs = self.ordered_vdbs()
         if ordered_vdbs:
             self.load_full_sequence(ordered_vdbs)
@@ -95,6 +103,12 @@ class VDBResultManager:
             volume_data["continuum_flow_output_directory"] = (
                 self.loaded_output_directory
             )
+            material = bpy.data.materials.get(self.material_name)
+            if material is not None:
+                if volume_data.materials:
+                    volume_data.materials[0] = material
+                else:
+                    volume_data.materials.append(material)
 
         return volume_data
 
@@ -102,9 +116,10 @@ class VDBResultManager:
     def clear_vdb_data(self, output_directory):
         normalized_output_directory = normalize_directory_path(output_directory)
         if normalized_output_directory is None:
-            return
+            return None
 
         matching_objects = self.find_vdb_sequence(normalized_output_directory)
+        material = self.first_material(matching_objects)
         for volume_object in matching_objects:
             if volume_object is self.volume_object:
                 self.volume_object = None
@@ -113,6 +128,16 @@ class VDBResultManager:
         if self.loaded_output_directory == normalized_output_directory:
             self.volume_object = None
             self.loaded_output_directory = None
+
+        return material
+
+    def first_material(self, volume_objects):
+        for volume_object in volume_objects:
+            for material_slot in getattr(volume_object, "material_slots", ()):
+                material = getattr(material_slot, "material", None)
+                if material is not None:
+                    return material
+        return None
 
     def remove_vdbs(self, volume_object):
         volume_data = getattr(volume_object, "data", None)
