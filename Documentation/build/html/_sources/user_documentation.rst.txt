@@ -191,8 +191,8 @@ This node lets you specify the output of your simulation. It is worth paying som
 **FPS**
     The frame rate at which data is saved. Defaults to your scene frame rate.
 
-**Output Start Frame**
-    The first frame for which data is written.
+**Output Frame Delay**
+    The number of output frames to skip before data is written. The delay is added to the simulation start frame when naming the VDB sequence. The default value of 0 starts the output at the simulation start frame.
 
 **Precision**
     The floating point precision of the saved data. Usually float16 is fine. Only in rare occasions float32 might be necessary.

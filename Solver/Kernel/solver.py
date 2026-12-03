@@ -742,7 +742,10 @@ def solver(config: dict):
     # ------------output------------------
     output_cfg = ((simulation.get("outputs") or [None])[0]) or {}
     output_time_step = 1.0 / int(output_cfg.get("fps", 24))
-    output_start_frame = max(1, int(output_cfg.get("start_frame", 1)))
+    simulation_start_frame = int(
+        (simulation.get("settings") or {}).get("start_frame", 1)
+    )
+    output_frame_delay = max(0, int(output_cfg.get("frame_delay", 0)))
     output_manager = output.create_output(
         context=context,
         output_config=output_cfg,
@@ -1740,11 +1743,11 @@ def solver(config: dict):
             output_index += 1
             next_output_time += output_time_step
 
-            if output_manager["enabled"] and output_index >= output_start_frame:
+            if output_manager["enabled"] and output_index > output_frame_delay:
                 output.submit_output(
                     output_manager,
                     queue=queue,
-                    frame=output_index,
+                    frame=simulation_start_frame + output_index - 1,
                     index_tile_map=index_tile_map,
                     used_pool_slots=next_pool_slot_value,
                     u=u,

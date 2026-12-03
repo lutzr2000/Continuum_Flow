@@ -240,7 +240,7 @@ class CONTINUUM_FLOW_OT_bake(bpy.types.Operator):
             ):
                 VDBResults.load_bake(
                     self.output_directory,
-                    start_frame_index=self.start_frame,
+                    start_frame_index=self.output_start_frame,
                     simulation_node=self.simulation_node,
                 )
 
@@ -312,6 +312,9 @@ class CONTINUUM_FLOW_OT_bake(bpy.types.Operator):
         simulation_settings = simulation_config.get("settings") or {}
         start_frame = int(simulation_settings.get("start_frame", 1))
         self.start_frame = start_frame
+        self.output_start_frame = start_frame + max(
+            0, int(output_config.get("frame_delay", 0))
+        )
         end_frame = int(simulation_settings.get("end_frame", start_frame))
         total_frames = max(1, end_frame - start_frame)
         set_bake_progress(0, total_frames)
