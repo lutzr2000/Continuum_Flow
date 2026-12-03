@@ -14,10 +14,12 @@ def make_object_exportable(source_object, scene, view_layer):
     state = {
         "linked_to_scene": linked_to_scene,
         "hide_viewport": source_object.hide_viewport,
+        "hide_render": source_object.hide_render,
         "hide_select": source_object.hide_select,
         "hidden": source_object.hide_get(view_layer=view_layer),
     }
     source_object.hide_viewport = False
+    source_object.hide_render = False
     source_object.hide_select = False
     source_object.hide_set(False, view_layer=view_layer)
     return state
@@ -26,6 +28,7 @@ def make_object_exportable(source_object, scene, view_layer):
 def restore_object_visibility(source_object, scene, view_layer, state):
     source_object.hide_set(state["hidden"], view_layer=view_layer)
     source_object.hide_select = state["hide_select"]
+    source_object.hide_render = state["hide_render"]
     source_object.hide_viewport = state["hide_viewport"]
     if state["linked_to_scene"]:
         scene.collection.objects.unlink(source_object)
