@@ -31,6 +31,52 @@ inline void mark_sparse_voxel(__global uchar *mask,
     }
 }
 
+__kernel void merge_solid_sparse(__global const uint *solid_mask,
+                                 __global uchar *mask,
+                                 __global float *velocity_x,
+                                 __global float *velocity_y,
+                                 __global float *velocity_z,
+                                 __global const int *index_tile_map,
+                                 const int voxel_count,
+                                 const int size_y,
+                                 const int size_z,
+                                 const int offset_x,
+                                 const int offset_y,
+                                 const int offset_z,
+                                 const int tiles_x,
+                                 const int tiles_y,
+                                 const int tiles_z,
+                                 const int write_velocity,
+                                 const float v00,
+                                 const float v01,
+                                 const float v02,
+                                 const float v03,
+                                 const float v10,
+                                 const float v11,
+                                 const float v12,
+                                 const float v13,
+                                 const float v20,
+                                 const float v21,
+                                 const float v22,
+                                 const float v23) {
+    const int index = get_global_id(0);
+    if (index >= voxel_count || (solid_mask[index >> 5] & (1u << (index & 31))) == 0u)
+        return;
+    const int plane = size_y * size_z;
+    const int i = index / plane;
+    const int remainder = index - i * plane;
+    const int j = remainder / size_z;
+    const int k = remainder - j * size_z;
+    const int3 cell = (int3)(i + offset_x, j + offset_y, k + offset_z);
+    if (cell.x < 0 || cell.y < 0 || cell.z < 0 || cell.x >= tiles_x * TILE_SIZE || cell.y >= tiles_y * TILE_SIZE ||
+        cell.z >= tiles_z * TILE_SIZE)
+        return;
+    const float16 velocity =
+        (float16)(v00, v01, v02, v03, v10, v11, v12, v13, v20, v21, v22, v23, 0.0f, 0.0f, 0.0f, 0.0f);
+    mark_sparse_voxel(mask, velocity_x, velocity_y, velocity_z, index_tile_map, cell, tiles_y, tiles_z, write_velocity,
+                      velocity);
+}
+
 __kernel void voxelise_deforming(__global const float *triangles,
                                  __global uchar *mask,
                                  __global float *velocity_x,
@@ -155,7 +201,81 @@ mark_voxel(volatile __global uint *mask, const int i, const int j, const int k, 
     atomic_or(mask + (index >> 5), 1u << (index & 31));
 }
 
-__kernel void fill_volume_x(volatile __global uint *mask, const int size_x, const int size_y, const int size_z) {
+inline int top_left_edge(const float2 a, const float2 b) {
+    const float2 edge = b - a;
+    return edge.y > 0.0f || (edge.y == 0.0f && edge.x < 0.0f);
+}
+
+__kernel void voxelise_crossings_x(__global const float *triangles,
+                                   volatile __global uint *crossing_mask,
+                                   const int triangle_count,
+                                   const int size_x,
+                                   const int size_y,
+                                   const int size_z,
+                                   const float delta,
+                                   const float ox,
+                                   const float oy,
+                                   const float oz) {
+    /* Emit one parity event for every exact +X ray/triangle intersection.
+       The top-left rule makes the two triangles incident to a projected edge
+       mutually exclusive, so shared edges cannot toggle parity twice. */
+    const int triangle_index = get_global_id(0);
+    if (triangle_index >= triangle_count)
+        return;
+
+    const int base = triangle_index * 9;
+    const float3 a3 = vload3(0, triangles + base);
+    float3 b3 = vload3(0, triangles + base + 3);
+    float3 c3 = vload3(0, triangles + base + 6);
+    float2 a = a3.yz;
+    float2 b = b3.yz;
+    float2 c = c3.yz;
+    float area = edge_function(a, b, c);
+    if (area == 0.0f)
+        return;
+    if (area < 0.0f) {
+        const float3 swap3 = b3;
+        b3 = c3;
+        c3 = swap3;
+        b = b3.yz;
+        c = c3.yz;
+        area = -area;
+    }
+
+    const int j_min = max(0, (int)ceil((fmin(a.x, fmin(b.x, c.x)) - oy) / delta));
+    const int j_max = min(size_y - 1, (int)floor((fmax(a.x, fmax(b.x, c.x)) - oy) / delta));
+    const int k_min = max(0, (int)ceil((fmin(a.y, fmin(b.y, c.y)) - oz) / delta));
+    const int k_max = min(size_z - 1, (int)floor((fmax(a.y, fmax(b.y, c.y)) - oz) / delta));
+
+    for (int j = j_min; j <= j_max; ++j) {
+        for (int k = k_min; k <= k_max; ++k) {
+            const float2 p = (float2)(oy + (float)j * delta, oz + (float)k * delta);
+            const float e0 = edge_function(a, b, p);
+            const float e1 = edge_function(b, c, p);
+            const float e2 = edge_function(c, a, p);
+            if ((e0 < 0.0f || (e0 == 0.0f && !top_left_edge(a, b))) ||
+                (e1 < 0.0f || (e1 == 0.0f && !top_left_edge(b, c))) ||
+                (e2 < 0.0f || (e2 == 0.0f && !top_left_edge(c, a))))
+                continue;
+
+            const float wa = e1 / area;
+            const float wb = e2 / area;
+            const float wc = e0 / area;
+            const float intersection_x = wa * a3.x + wb * b3.x + wc * c3.x;
+            const int i = (int)ceil((intersection_x - ox) / delta - 1.0e-6f);
+            if (i >= 0 && i < size_x) {
+                const int index = (i * size_y + j) * size_z + k;
+                atomic_xor(crossing_mask + (index >> 5), 1u << (index & 31));
+            }
+        }
+    }
+}
+
+__kernel void fill_volume_x(volatile __global uint *surface_mask,
+                            __global const uint *crossing_mask,
+                            const int size_x,
+                            const int size_y,
+                            const int size_z) {
     /*
     Fill a mesh surface shell along the x-axis.
     */
@@ -166,35 +286,12 @@ __kernel void fill_volume_x(volatile __global uint *mask, const int size_x, cons
         return;
 
     int inside = 0;
-    int previous_surface = 0;
-    int interior_start = -1;
-
     for (int i = 0; i < size_x; ++i) {
         const int index = (i * size_y + j) * size_z + k;
-
-        const int surface = (mask[index >> 5] & (1u << (index & 31))) != 0u;
-
-        if (surface) {
-            if (!previous_surface && inside) {
-                for (int fill_i = interior_start; fill_i < i; ++fill_i) {
-
-                    const int fill_index = (fill_i * size_y + j) * size_z + k;
-
-                    atomic_or(&mask[fill_index >> 5], 1u << (fill_index & 31));
-                }
-            }
-
-            previous_surface = 1;
-            continue;
-        }
-
-        if (previous_surface) {
+        if ((crossing_mask[index >> 5] & (1u << (index & 31))) != 0u)
             inside = !inside;
-            previous_surface = 0;
-
-            if (inside)
-                interior_start = i;
-        }
+        if (inside)
+            atomic_or(surface_mask + (index >> 5), 1u << (index & 31));
     }
 }
 

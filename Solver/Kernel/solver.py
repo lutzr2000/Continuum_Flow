@@ -626,6 +626,7 @@ def solver(config: dict):
             context,
             queue,
             voxelise_mesh_kernels["voxelise_static"],
+            voxelise_mesh_kernels["voxelise_crossings_x"],
             voxelise_mesh_kernels["fill_volume_x"],
             delta,
             source.get("geometry_inputs"),
@@ -696,6 +697,7 @@ def solver(config: dict):
             context,
             queue,
             voxelise_mesh_kernels["voxelise_static"],
+            voxelise_mesh_kernels["voxelise_crossings_x"],
             voxelise_mesh_kernels["fill_volume_x"],
             delta,
             obstacle.get("geometry_inputs"),
@@ -1121,7 +1123,7 @@ def solver(config: dict):
             update_masks.update_source_masks(
                 queue,
                 update_masks_kernels,
-                voxelise_mesh_kernels["voxelise_deforming"],
+                voxelise_mesh_kernels,
                 geometry_source_masks,
                 source_base_masks,
                 animated_sources,
@@ -1261,7 +1263,7 @@ def solver(config: dict):
                 update_masks.update_source_velocity(
                     queue,
                     update_masks_kernels,
-                    voxelise_mesh_kernels["voxelise_deforming"],
+                    voxelise_mesh_kernels,
                     source_mask,
                     source_base_masks[source_idx],
                     t,
@@ -1400,7 +1402,7 @@ def solver(config: dict):
             update_masks.update_obstacle_mask(
                 queue,
                 update_masks_kernels,
-                voxelise_mesh_kernels["voxelise_deforming"],
+                voxelise_mesh_kernels,
                 obstacle_mask,
                 obstacle_base_masks,
                 t,

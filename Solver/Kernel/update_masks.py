@@ -138,7 +138,7 @@ def update_source_tile_mask(
 def update_source_masks(
     queue: cl.CommandQueue,
     update_masks_kernels: dict[str, cl.Kernel],
-    voxelise_deforming_kernel: cl.Kernel,
+    voxelise_deforming_kernel: dict[str, cl.Kernel],
     source_masks: Any,
     source_base_masks: Any,
     animated_sources: Any,
@@ -158,6 +158,7 @@ def update_source_masks(
     are interpolated, inverted, reduced to affected tile bounds, and passed to
     the GPU mask kernel for union into each source field.
     """
+    crossing_workspace = {}
     for source_idx, (source_mask, base_masks) in enumerate(
         zip(
             source_masks,
@@ -189,6 +190,7 @@ def update_source_masks(
                     tile_shape,
                     delta,
                     (origin_x, origin_y, origin_z),
+                    crossing_workspace=crossing_workspace,
                 )
                 continue
 
@@ -455,7 +457,7 @@ def prepare_cell_transform(
 def update_source_velocity(
     queue: cl.CommandQueue,
     update_masks_kernels: dict[str, cl.Kernel],
-    voxelise_deforming_kernel: cl.Kernel,
+    voxelise_deforming_kernel: dict[str, cl.Kernel],
     source_mask: Any,
     base_masks: Any,
     t: float,
@@ -483,6 +485,7 @@ def update_source_velocity(
         dtype=np.float32,
     )
 
+    crossing_workspace = {}
     for entry in base_masks:
         velocity_transfer = np.float32(
             entry["mesh_object"].get("velocity_transfer", 0.0)
@@ -524,6 +527,7 @@ def update_source_velocity(
                 (origin_x, origin_y, origin_z),
                 (velocity_x, velocity_y, velocity_z),
                 coefficients,
+                crossing_workspace,
             )
             continue
 
@@ -654,7 +658,7 @@ def update_source_velocity(
 def update_obstacle_mask(
     queue: cl.CommandQueue,
     obstacle_kernels: dict[str, cl.Kernel],
-    voxelise_deforming_kernel: cl.Kernel,
+    voxelise_deforming_kernel: dict[str, cl.Kernel],
     obstacle_mask: Any,
     obstacle_base_masks: Any,
     t: float,
@@ -681,6 +685,7 @@ def update_obstacle_mask(
         dtype=np.bool_,
     )
 
+    crossing_workspace = {}
     for entry in obstacle_base_masks:
         if entry["mesh_object"].get("deforming", False):
             triangles, matrix, rate = voxelise_mesh.world_triangles(entry, t)
@@ -707,6 +712,7 @@ def update_obstacle_mask(
                 (origin_x, origin_y, origin_z),
                 (velocity_x, velocity_y, velocity_z),
                 coefficients,
+                crossing_workspace,
             )
             continue
 

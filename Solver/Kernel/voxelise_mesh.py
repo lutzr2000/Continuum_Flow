@@ -231,6 +231,7 @@ def voxelise_all_meshes(
     context: cl.Context,
     queue: cl.CommandQueue,
     surface_kernel: cl.Kernel,
+    crossing_kernel: cl.Kernel,
     volume_kernel: cl.Kernel,
     delta: float,
     geometry_inputs: list[dict[str, Any]] | None,
@@ -239,6 +240,7 @@ def voxelise_all_meshes(
     """Build base-mask entries only, preserving the mesh object metadata."""
 
     base_masks = []
+    crossing_workspace = {}
 
     for mesh_object in geometry_inputs or ():
         if not mesh_object:
@@ -258,9 +260,11 @@ def voxelise_all_meshes(
             context,
             queue,
             surface_kernel,
+            crossing_kernel,
             volume_kernel,
             triangles,
             delta,
+            crossing_workspace,
         )
 
         if voxels is not None:
@@ -303,7 +307,7 @@ def world_triangles(entry: dict[str, Any], t: float):
 def voxelise_deforming(
     context,
     queue,
-    kernel,
+    kernels,
     triangles,
     target_mask,
     index_tile_map,
@@ -312,10 +316,22 @@ def voxelise_deforming(
     origin,
     velocity_fields=None,
     velocity_coefficients=None,
+    crossing_workspace=None,
 ) -> None:
     if triangles.size == 0:
         return
-    triangles_gpu = helper.to_device(context, triangles)
+    voxels = voxelise_static(
+        context,
+        queue,
+        kernels["voxelise_static"],
+        kernels["voxelise_crossings_x"],
+        kernels["fill_volume_x"],
+        triangles,
+        delta,
+        crossing_workspace,
+    )
+    if voxels is None:
+        return
     if velocity_fields is None:
         velocity_fields = (target_mask, target_mask, target_mask)
         velocity_coefficients = np.zeros((3, 4), dtype=np.float32)
@@ -323,24 +339,33 @@ def voxelise_deforming(
     else:
         write_velocity = 1
     coefficients = np.asarray(velocity_coefficients, dtype=np.float32).reshape(12)
-    kernel(
+    offset = np.rint(
+        (
+            np.asarray(voxels["origin"], dtype=np.float64)
+            - np.asarray(origin, dtype=np.float64)
+        )
+        / float(delta)
+    ).astype(np.int32)
+    voxel_count = int(np.prod(voxels["shape"]))
+    kernels["merge_solid_sparse"](
         queue,
-        (int(triangles.shape[0]),),
+        (voxel_count,),
         None,
-        triangles_gpu,
+        voxels["mask"],
         target_mask,
         velocity_fields[0],
         velocity_fields[1],
         velocity_fields[2],
         index_tile_map,
-        np.int32(triangles.shape[0]),
+        np.int32(voxel_count),
+        np.int32(voxels["shape"][1]),
+        np.int32(voxels["shape"][2]),
+        np.int32(offset[0]),
+        np.int32(offset[1]),
+        np.int32(offset[2]),
         np.int32(tile_shape[0]),
         np.int32(tile_shape[1]),
         np.int32(tile_shape[2]),
-        np.float32(delta),
-        np.float32(origin[0]),
-        np.float32(origin[1]),
-        np.float32(origin[2]),
         np.int32(write_velocity),
         *[np.float32(value) for value in coefficients],
     )
@@ -350,9 +375,11 @@ def voxelise_static(
     context: cl.Context,
     queue: cl.CommandQueue,
     surface_kernel: cl.Kernel,
+    crossing_kernel: cl.Kernel,
     volume_kernel: cl.Kernel,
     triangles: np.ndarray,
     delta: float,
+    crossing_workspace: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Rasterize a closed mesh into a filled object-local voxel mask."""
     if triangles.size == 0:
@@ -380,7 +407,20 @@ def voxelise_static(
     mask_word_count = (voxel_count + 31) // 32
 
     mask = helper.device_array(context, (mask_word_count,), dtype=np.uint32)
+    crossing_mask = (
+        None if crossing_workspace is None else crossing_workspace.get("buffer")
+    )
+    if (
+        crossing_mask is None
+        or crossing_mask.size < mask_word_count * np.dtype(np.uint32).itemsize
+    ):
+        crossing_mask = helper.device_array(
+            context, (mask_word_count,), dtype=np.uint32
+        )
+        if crossing_workspace is not None:
+            crossing_workspace["buffer"] = crossing_mask
     cl.enqueue_fill_buffer(queue, mask, np.uint32(0), 0, mask.size)
+    cl.enqueue_fill_buffer(queue, crossing_mask, np.uint32(0), 0, crossing_mask.size)
 
     surface_kernel(
         queue,
@@ -398,11 +438,28 @@ def voxelise_static(
         np.float32(origin[2]),
     )
 
+    crossing_kernel(
+        queue,
+        (int(triangles.shape[0]),),
+        None,
+        triangles_gpu,
+        crossing_mask,
+        np.int32(triangles.shape[0]),
+        np.int32(shape[0]),
+        np.int32(shape[1]),
+        np.int32(shape[2]),
+        np.float32(delta),
+        np.float32(origin[0]),
+        np.float32(origin[1]),
+        np.float32(origin[2]),
+    )
+
     volume_kernel(
         queue,
         (int(shape[1]), int(shape[2])),
         None,
         mask,
+        crossing_mask,
         np.int32(shape[0]),
         np.int32(shape[1]),
         np.int32(shape[2]),
