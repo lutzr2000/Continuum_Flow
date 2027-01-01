@@ -53,8 +53,14 @@ class SolverManager:
         message_type = message.get("type")
 
         if message_type == "stats":
+            try:
+                from .gpu_memory import process_vram_bytes
+
+                usage = process_vram_bytes()
+            except Exception:
+                usage = None
             with self._lock:
-                self._stats = dict(message)
+                self._stats = dict(message, vram_bytes=usage)
             return
 
         if message_type == "log":

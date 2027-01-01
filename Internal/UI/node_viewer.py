@@ -93,3 +93,6 @@ class ContinuumFlowViewerNode(node_base.ContinuumFlowBaseNode):
             total_cells_text = f"{total_cells:,}".replace(",", ".")
 
             col.label(text=f"Cells: {active_cells_text} / {total_cells_text}")
+            usage = stats.get("vram_bytes")
+            usage_text = "-" if usage is None else f"{usage / 1024**3:.2f} GiB"
+            col.label(text=f"(V)RAM usage: {usage_text}")
