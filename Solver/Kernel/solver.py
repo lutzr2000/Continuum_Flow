@@ -1171,7 +1171,7 @@ def solver(config: dict):
         )
         # ------------Reference Frame Velocity Transfer-------------------
         if reference_velocity_transfer != 0.0 and reference_frame_animated:
-            reference_matrix, reference_rate = update_masks.get_matrix_data(
+            reference_matrix, reference_rate = helper.get_matrix_data(
                 *reference_matrix_data, t
             )
 
