@@ -167,6 +167,16 @@ def triangulate_polygon(points, face):
             result.append([face[previous], face[current], face[following_index]])
             del remaining[position]
             break
+        else:
+            # No ear found: the polygon is degenerate (zero area, coincident
+            # or collinear vertices). Fan the remaining vertices so the loop
+            # terminates and the face still yields len(face) - 2 triangles.
+            anchor = remaining[0]
+            result.extend(
+                [face[anchor], face[remaining[index]], face[remaining[index + 1]]]
+                for index in range(1, len(remaining) - 1)
+            )
+            return result
 
     result.append([face[index] for index in remaining])
     return result
