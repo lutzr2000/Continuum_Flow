@@ -15,6 +15,14 @@ Choose the package matching your Blender version and operating system:
 
 Important: MacOS versions are offered, but it is not guranteed that they run.
 
+# Examples
+
+![Continuum Flow simulation 1](Documentation/images/Readme_1.jpg)
+
+![Continuum Flow simulation 2](Documentation/images/Readme_2.jpg)
+
+![Continuum Flow simulation 3](Documentation/images/Readme_3.jpg)
+
 # Requirements
 
 - Blender 5.0.0 or higher
