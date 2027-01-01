@@ -190,10 +190,19 @@ __kernel void update_scalar_fields_maccormack(__global const float *T,
     const int j = cell.j;
     const int k = cell.k;
 
-    if (i < 1 || j < 1 || k < 1 || i >= nx - 1 || j >= ny - 1 || k >= nz - 1)
+    if (i >= nx || j >= ny || k >= nz)
         return;
 
     const int index = cell.cell_index;
+
+    // Shared outputs may still contain velocities. Preserve the current boundary values.
+    if (i < 1 || j < 1 || k < 1 || i >= nx - 1 || j >= ny - 1 || k >= nz - 1) {
+        T_out[index] = T[index];
+        smoke_out[index] = smoke[index];
+        fuel_out[index] = fuel[index];
+        oxygen_out[index] = oxygen[index];
+        return;
+    }
 
     const float dt_over_delta = dt / delta;
 

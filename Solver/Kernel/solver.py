@@ -536,10 +536,6 @@ def solver(config: dict):
     v = helper.full_device(context, sparse_pool_shape, v_initial, queue=queue)
     w = helper.full_device(context, sparse_pool_shape, w_initial, queue=queue)
 
-    u_work = helper.full_device(context, sparse_pool_shape, u_initial, queue=queue)
-    v_work = helper.full_device(context, sparse_pool_shape, v_initial, queue=queue)
-    w_work = helper.full_device(context, sparse_pool_shape, w_initial, queue=queue)
-
     velocity_maxima = helper.full_device(context, 3, 0, queue=queue)
     velocity_maxima_host = np.empty(3, dtype=FIELD_DTYPE)
 
@@ -555,12 +551,14 @@ def solver(config: dict):
     fuel = helper.full_device(context, sparse_pool_shape, 0, queue=queue)
     oxygen = helper.full_device(context, sparse_pool_shape, 100.0, queue=queue)
 
-    temperature_work = helper.full_device(
+    # Velocity and scalar corrections run in sequence. Each swap returns the
+    # old input buffers for reuse by the next correction.
+    work_A = helper.full_device(
         context, sparse_pool_shape, reference_temperature, queue=queue
     )
-    smoke_work = helper.full_device(context, sparse_pool_shape, 0, queue=queue)
-    fuel_work = helper.full_device(context, sparse_pool_shape, 0, queue=queue)
-    oxygen_work = helper.full_device(context, sparse_pool_shape, 100.0, queue=queue)
+    work_B = helper.full_device(context, sparse_pool_shape, 0, queue=queue)
+    work_C = helper.full_device(context, sparse_pool_shape, 0, queue=queue)
+    work_D = helper.full_device(context, sparse_pool_shape, 100.0, queue=queue)
 
     # flame
     flame = helper.full_device(context, sparse_pool_shape, 0, queue=queue)
@@ -976,8 +974,33 @@ def solver(config: dict):
             cl.wait_for_events(counter_read_events)
 
             reused_slot_count_value = int(reused_slot_count_readback_buffer[0])
+            previous_pool_end = next_pool_slot_value
             next_pool_slot_value = int(next_pool_slot_readback_buffer[0])
             active_tile_count_value = int(active_tile_count_readback_buffer[0])
+
+            # Swaps also rotate unused capacity, where scalar defaults can become
+            # velocities. Restore newly assigned slots within the old allocation.
+            # Growth below initializes the rest with the current field defaults.
+            assigned_end = min(next_pool_slot_value, sparse_tile_capacity)
+
+            if assigned_end > previous_pool_end:
+                tile_bytes = kernel_config.TILE_SIZE**3 * np.dtype(FIELD_DTYPE).itemsize
+
+                for field, initial in (
+                    (u, u_initial),
+                    (v, v_initial),
+                    (w, w_initial),
+                    (temperature, reference_temperature),
+                    (smoke, 0.0),
+                    (fuel, 0.0),
+                ):
+                    cl.enqueue_fill_buffer(
+                        queue,
+                        field,
+                        FIELD_DTYPE(initial),
+                        previous_pool_end * tile_bytes,
+                        (assigned_end - previous_pool_end) * tile_bytes,
+                    )
 
             # ------------empty pools marked for reuse------------------
             if reused_slot_count_value > 0:
@@ -988,9 +1011,6 @@ def solver(config: dict):
                         (u, u_initial, FIELD_DTYPE),
                         (v, v_initial, FIELD_DTYPE),
                         (w, w_initial, FIELD_DTYPE),
-                        (u_work, u_initial, FIELD_DTYPE),
-                        (v_work, v_initial, FIELD_DTYPE),
-                        (w_work, w_initial, FIELD_DTYPE),
                         (scratch_A, reference_temperature, FIELD_DTYPE),
                         (scratch_B, 0.0, FIELD_DTYPE),
                         (scratch_C, 0.0, FIELD_DTYPE),
@@ -1000,10 +1020,10 @@ def solver(config: dict):
                         (smoke, 0.0, FIELD_DTYPE),
                         (fuel, 0.0, FIELD_DTYPE),
                         (oxygen, 100.0, FIELD_DTYPE),
-                        (temperature_work, reference_temperature, FIELD_DTYPE),
-                        (smoke_work, 0.0, FIELD_DTYPE),
-                        (fuel_work, 0.0, FIELD_DTYPE),
-                        (oxygen_work, 100.0, FIELD_DTYPE),
+                        (work_A, reference_temperature, FIELD_DTYPE),
+                        (work_B, 0.0, FIELD_DTYPE),
+                        (work_C, 0.0, FIELD_DTYPE),
+                        (work_D, 100.0, FIELD_DTYPE),
                         (flame, 0.0, FIELD_DTYPE),
                         (obstacle_mask, False, np.bool_),
                         *[(mask, False, np.bool_) for mask in geometry_source_masks],
@@ -1026,9 +1046,6 @@ def solver(config: dict):
                     u,
                     v,
                     w,
-                    u_work,
-                    v_work,
-                    w_work,
                     scratch_A,
                     scratch_B,
                     scratch_C,
@@ -1038,10 +1055,10 @@ def solver(config: dict):
                     smoke,
                     fuel,
                     oxygen,
-                    temperature_work,
-                    smoke_work,
-                    fuel_work,
-                    oxygen_work,
+                    work_A,
+                    work_B,
+                    work_C,
+                    work_D,
                     flame,
                     obstacle_mask,
                     *resized_source_masks,
@@ -1052,9 +1069,6 @@ def solver(config: dict):
                         (u, u_initial, FIELD_DTYPE),
                         (v, v_initial, FIELD_DTYPE),
                         (w, w_initial, FIELD_DTYPE),
-                        (u_work, u_initial, FIELD_DTYPE),
-                        (v_work, v_initial, FIELD_DTYPE),
-                        (w_work, w_initial, FIELD_DTYPE),
                         (scratch_A, reference_temperature, FIELD_DTYPE),
                         (scratch_B, 0.0, FIELD_DTYPE),
                         (scratch_C, 0.0, FIELD_DTYPE),
@@ -1064,10 +1078,10 @@ def solver(config: dict):
                         (smoke, 0.0, FIELD_DTYPE),
                         (fuel, 0.0, FIELD_DTYPE),
                         (oxygen, 100.0, FIELD_DTYPE),
-                        (temperature_work, reference_temperature, FIELD_DTYPE),
-                        (smoke_work, 0.0, FIELD_DTYPE),
-                        (fuel_work, 0.0, FIELD_DTYPE),
-                        (oxygen_work, 100.0, FIELD_DTYPE),
+                        (work_A, reference_temperature, FIELD_DTYPE),
+                        (work_B, 0.0, FIELD_DTYPE),
+                        (work_C, 0.0, FIELD_DTYPE),
+                        (work_D, 100.0, FIELD_DTYPE),
                         (flame, 0.0, FIELD_DTYPE),
                         (obstacle_mask, False, np.bool_),
                         *[(mask, False, np.bool_) for mask in geometry_source_masks],
@@ -1499,9 +1513,9 @@ def solver(config: dict):
         sparse_managment.copy_pools(
             queue,
             (
-                (u_work, u),
-                (v_work, v),
-                (w_work, w),
+                (work_A, u),
+                (work_B, v),
+                (work_C, w),
             ),
             next_pool_slot_value,
         )
@@ -1543,9 +1557,9 @@ def solver(config: dict):
             scratch_B,
             scratch_C,
             np.float32(dt),
-            u_work,
-            v_work,
-            w_work,
+            work_A,
+            work_B,
+            work_C,
             np.float32(delta),
             np.float32(physics_values["fluid"]["density"]),
             np.int32(advection_substeps),
@@ -1583,9 +1597,9 @@ def solver(config: dict):
         )
 
         # ------------Velocity swap-------------------
-        u, u_work = u_work, u
-        v, v_work = v_work, v
-        w, w_work = w_work, w
+        u, work_A = work_A, u
+        v, work_B = work_B, v
+        w, work_C = work_C, w
 
         # ------------Pressure solve-------------------
         p = pressure_solve.pressure_poisson_multigrid(
@@ -1702,10 +1716,10 @@ def solver(config: dict):
             v,
             w,
             np.float32(dt),
-            temperature_work,
-            smoke_work,
-            fuel_work,
-            oxygen_work,
+            work_A,
+            work_B,
+            work_C,
+            work_D,
             flame,
             np.float32(delta),
             np.int32(advection_substeps),
@@ -1731,10 +1745,10 @@ def solver(config: dict):
         )
 
         # ------------Swap-------------------
-        temperature, temperature_work = temperature_work, temperature
-        smoke, smoke_work = smoke_work, smoke
-        fuel, fuel_work = fuel_work, fuel
-        oxygen, oxygen_work = oxygen_work, oxygen
+        temperature, work_A = work_A, temperature
+        smoke, work_B = work_B, smoke
+        fuel, work_C = work_C, fuel
+        oxygen, work_D = work_D, oxygen
 
         # ------------time update-------------------
         t = t + dt
